@@ -138,6 +138,79 @@ Ping ns2 via ns1:
 sudo ip netns exec ns1 ping 192.168.10.2.
 ```
 
+Let's say you want to have internet connectivity within these namespaces, for that, you need to create a bridge:
+
+```
+sudo ip link add bridge0 type bridge
+sudo ip addr add 192.168.10.200/24 dev bridge0
+sudo ip link set bridge0 up
+```
+
+Recreatea the namespaces:
+```
+sudo ip netns add ns1
+sudo ip netns add ns2
+```
+
+Recreate the veth pairs:
+```
+sudo ip link add veth-ns1 type veth peer name veth0
+sudo ip link add veth-ns2 type veth peer name veth1
+```
+
+Move namespaces-side ends into their namespaces:
+
+```
+sudo ip link set veth0 netns ns1
+sudo ip link set veth1 netns ns2
+```
+
+Plug host-side ends into the bridge:
+
+```
+sudo ip link set veth-ns1 master bridge0
+sudo ip link set veth-ns2 master bridge
+sudo ip link set veth-ns1 up
+sudo ip link set veth-ns2 up
+```
+
+Configure IP and set routes inside the namespaces:
+
+```
+sudo ip netns exec ns1 ip addr add 192.168.10.1/24 dev veth0
+sudo ip netns exec ns1 ip link set veth0 up
+sudo ip netns exec ns1 ip link set lo up
+sudo ip netns exec ns1 ip route add default via 192.168.10.200
+
+sudo ip netns exec ns2 ip addr add 192.168.10.2/24 dev veth1
+sudo ip netns exec ns2 ip link set veth1 up
+sudo ip netns exec ns2 ip link set lo up
+sudo ip netns exec ns2 ip route add default via 192.168.10.200
+```
+
+At this point, ns1 and ns2 can connect with each other but they do not have internet connectivity. To add that, you need to enable packet forward in the host as well as a masquerade NAT rule:
+
+```
+echo 1 | sudo tee /proc/sys/net/ipv4/ip_forward
+```
+
+```
+sudo iptables -t nat -A POSTROUTING -s 192.168.10.0/24 -j MASQUERADE
+```
+
+At this point the namespaces must have access to the internet:
+
+```
+$ sudo ip netns exec ns1 ping 8.8.8.8
+PING 8.8.8.8 (8.8.8.8) 56(84) bytes of data.
+64 bytes from 8.8.8.8: icmp_seq=1 ttl=114 time=0.652 ms
+64 bytes from 8.8.8.8: icmp_seq=2 ttl=114 time=0.354 ms
+^C
+--- 8.8.8.8 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1001ms
+rtt min/avg/max/mdev = 0.354/0.503/0.652/0.149 ms
+```
+
 
 ## Overlayfs
 
